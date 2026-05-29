@@ -1,0 +1,296 @@
+# Task 5: CI/CD Pipeline with Intelligent Triggers
+# GitHub Actions — Production-grade MLOps Pipeline
+# Stages: CI → Build → Deploy → Intelligent Retrain
+
+name: Fraud Detection MLOps CI/CD
+
+on:
+  # Stage 1 triggers — code push and pull request
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main]
+
+  # Stage 4 trigger — intelligent retraining from monitoring alerts
+  repository_dispatch:
+    types:
+      - model_performance_degraded
+      - data_drift_detected
+      - scheduled_retrain
+
+env:
+  REGISTRY:     ghcr.io
+  IMAGE_NAME:   ${{ github.repository }}/fraud-detection
+  PYTHON_VER:   "3.10"
+
+# ══════════════════════════════════════════════
+# STAGE 1: Continuous Integration
+# Trigger: code push / pull request
+# ══════════════════════════════════════════════
+jobs:
+  continuous-integration:
+    name: "Stage 1 — Lint, Test, Validate"
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ env.PYTHON_VER }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VER }}
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install flake8 pytest pytest-cov
+
+      - name: Lint with flake8
+        run: |
+          echo "Running flake8 linting..."
+          flake8 . \
+            --max-line-length=120 \
+            --exclude=.git,__pycache__,*.egg-info \
+            --count --statistics
+          echo "Linting passed."
+
+      - name: Run unit tests
+        run: |
+          echo "Running unit tests..."
+          pytest tests/ -v \
+            --tb=short \
+            --cov=. \
+            --cov-report=xml \
+            --cov-report=term-missing
+          echo "Tests passed."
+
+      - name: Data validation check
+        run: |
+          echo "Running data schema validation..."
+          python3 tests/test_data_validation.py
+          echo "Data validation passed."
+
+      - name: Upload coverage report
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: coverage.xml
+
+# ══════════════════════════════════════════════
+# STAGE 2: Build and Package Docker Images
+# Trigger: after Stage 1 passes
+# ══════════════════════════════════════════════
+  build-and-package:
+    name: "Stage 2 — Build Docker Images"
+    runs-on: ubuntu-latest
+    needs: continuous-integration
+    if: github.event_name != 'pull_request'
+
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=ref,event=branch
+            type=sha,prefix=sha-
+            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
+
+      - name: Build and push inference API image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: ./Dockerfile.inference
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Build and push training pipeline image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: ./Dockerfile.training
+          push: true
+          tags: |
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-training:sha-${{ github.sha }}
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-training:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+# ══════════════════════════════════════════════
+# STAGE 3: Continuous Deployment
+# Trigger: after Stage 2 passes on main branch
+# ══════════════════════════════════════════════
+  continuous-deployment:
+    name: "Stage 3 — Deploy to Kubernetes"
+    runs-on: ubuntu-latest
+    needs: build-and-package
+    if: github.ref == 'refs/heads/main'
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VER }}
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Configure kubectl
+        uses: azure/setup-kubectl@v3
+
+      - name: Set kubeconfig
+        run: |
+          mkdir -p $HOME/.kube
+          echo "${{ secrets.KUBECONFIG }}" | base64 -d > $HOME/.kube/config
+
+      - name: Trigger Kubeflow pipeline run
+        run: |
+          echo "Triggering Kubeflow fraud detection pipeline..."
+          python3 - <<EOF
+          import kfp
+          client = kfp.Client(host="${{ secrets.KUBEFLOW_HOST }}")
+          run = client.create_run_from_pipeline_package(
+              "pipelines/fraud_pipeline.yaml",
+              arguments={
+                  "data_path":         "/data/ieee_cis",
+                  "output_dir":        "/pipeline/outputs",
+                  "auc_threshold":     "0.85",
+                  "n_estimators":      "300",
+                  "scale_pos_weight":  "27.0",
+              },
+              run_name="cicd-run-${{ github.sha }}",
+              experiment_name="fraud-detection-experiment",
+          )
+          print(f"Pipeline run created: {run.run_id}")
+          EOF
+
+      - name: Deploy updated inference API
+        run: |
+          echo "Deploying fraud detection inference API..."
+          kubectl set image deployment/fraud-detection \
+            fraud-api=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:sha-${{ github.sha }} \
+            -n fraud-detection
+          kubectl rollout status deployment/fraud-detection \
+            -n fraud-detection --timeout=300s
+          echo "Deployment complete."
+
+      - name: Smoke test deployed API
+        run: |
+          sleep 15
+          curl -f http://${{ secrets.API_HOST }}/health
+          echo "Smoke test passed."
+
+# ══════════════════════════════════════════════
+# STAGE 4: Intelligent Retraining Trigger
+# Trigger: monitoring alert (recall drop / drift)
+# ══════════════════════════════════════════════
+  intelligent-retrain:
+    name: "Stage 4 — Intelligent Retraining"
+    runs-on: ubuntu-latest
+    if: |
+      github.event_name == 'repository_dispatch' &&
+      (
+        github.event.action == 'model_performance_degraded' ||
+        github.event.action == 'data_drift_detected'       ||
+        github.event.action == 'scheduled_retrain'
+      )
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VER }}
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Log retraining trigger
+        run: |
+          echo "================================================"
+          echo "  INTELLIGENT RETRAINING TRIGGERED"
+          echo "================================================"
+          echo "  Trigger  : ${{ github.event.action }}"
+          echo "  Recall   : ${{ github.event.client_payload.recall }}"
+          echo "  Drift    : ${{ github.event.client_payload.drift_share }}"
+          echo "  Time     : $(date -u)"
+          echo "================================================"
+
+      - name: Run retraining pipeline
+        run: |
+          echo "Running drift simulation and retraining..."
+          python3 monitoring/drift_retraining.py
+          echo "Retraining complete."
+
+      - name: Validate retrained model
+        run: |
+          echo "Validating retrained model..."
+          python3 - <<EOF
+          import joblib
+          import numpy as np
+          import pandas as pd
+          from sklearn.metrics import roc_auc_score, recall_score
+
+          model  = joblib.load("models/final_model.pkl")
+          X_test = pd.read_parquet("data/X_test_sel.parquet")
+          y_test = pd.read_parquet("data/y_test.parquet").squeeze()
+
+          import re
+          clean = lambda c: re.sub(r'[^A-Za-z0-9_]', '_', str(c))
+          X_test.columns = [clean(c) for c in X_test.columns]
+
+          common = list(set(model.feature_names_in_) & set(X_test.columns))
+          X_test = X_test[common].astype(np.float32)
+
+          y_proba = model.predict_proba(X_test)[:, 1]
+          y_pred  = (y_proba >= 0.5).astype(int)
+          auc     = roc_auc_score(y_test, y_proba)
+          recall  = recall_score(y_test, y_pred)
+
+          print(f"Retrained model AUC-ROC : {auc:.4f}")
+          print(f"Retrained model Recall  : {recall:.4f}")
+
+          # Fail pipeline if model is worse than threshold
+          assert auc >= 0.80, f"AUC {auc:.4f} below threshold 0.80"
+          assert recall >= 0.60, f"Recall {recall:.4f} below threshold 0.60"
+          print("Model validation PASSED.")
+          EOF
+
+      - name: Push retrained model artifact
+        run: |
+          echo "Archiving retrained model..."
+          mkdir -p artifacts
+          cp models/final_model.pkl artifacts/
+          echo "Model artifact saved."
+
+      - name: Upload model artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: retrained-model-${{ github.run_id }}
+          path: artifacts/final_model.pkl
+          retention-days: 30

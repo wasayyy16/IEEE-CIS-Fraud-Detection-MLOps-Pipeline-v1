@@ -1,0 +1,821 @@
+# PIPELINE DEFINITION
+# Name: fraud-detection-pipeline
+# Description: IEEE CIS Fraud Detection — MLOps Assignment Task 1
+# Inputs:
+#    auc_threshold: float [Default: 0.85]
+#    data_path: str [Default: '/data/ieee_cis']
+#    n_estimators: int [Default: 300.0]
+#    output_dir: str [Default: '/pipeline/outputs']
+#    scale_pos_weight: float [Default: 27.0]
+components:
+  comp-condition-1:
+    dag:
+      tasks:
+        deploy-model:
+          cachingOptions:
+            enableCache: true
+          componentRef:
+            name: comp-deploy-model
+          inputs:
+            parameters:
+              auc_roc:
+                componentInputParameter: pipelinechannel--model-evaluation-auc_roc
+              deploy_dir:
+                componentInputParameter: pipelinechannel--output_dir
+              model_path:
+                componentInputParameter: pipelinechannel--model-training-model_path
+              recall:
+                componentInputParameter: pipelinechannel--model-evaluation-recall
+          taskInfo:
+            name: 7a. Deploy Model (PASS)
+    inputDefinitions:
+      parameters:
+        pipelinechannel--model-evaluation-auc_roc:
+          parameterType: NUMBER_DOUBLE
+        pipelinechannel--model-evaluation-deploy:
+          parameterType: BOOLEAN
+        pipelinechannel--model-evaluation-recall:
+          parameterType: NUMBER_DOUBLE
+        pipelinechannel--model-training-model_path:
+          parameterType: STRING
+        pipelinechannel--output_dir:
+          parameterType: STRING
+  comp-condition-2:
+    dag:
+      tasks:
+        skip-deployment:
+          cachingOptions:
+            enableCache: true
+          componentRef:
+            name: comp-skip-deployment
+          inputs:
+            parameters:
+              auc_roc:
+                componentInputParameter: pipelinechannel--model-evaluation-auc_roc
+              threshold:
+                componentInputParameter: pipelinechannel--auc_threshold
+          taskInfo:
+            name: 7b. Skip Deployment (FAIL)
+    inputDefinitions:
+      parameters:
+        pipelinechannel--auc_threshold:
+          parameterType: NUMBER_DOUBLE
+        pipelinechannel--model-evaluation-auc_roc:
+          parameterType: NUMBER_DOUBLE
+        pipelinechannel--model-evaluation-deploy:
+          parameterType: BOOLEAN
+  comp-data-ingestion:
+    executorLabel: exec-data-ingestion
+    inputDefinitions:
+      parameters:
+        data_path:
+          parameterType: STRING
+        output_dir:
+          parameterType: STRING
+    outputDefinitions:
+      parameters:
+        dataset_path:
+          parameterType: STRING
+        n_rows:
+          parameterType: NUMBER_INTEGER
+  comp-data-preprocessing:
+    executorLabel: exec-data-preprocessing
+    inputDefinitions:
+      parameters:
+        dataset_path:
+          parameterType: STRING
+        output_dir:
+          parameterType: STRING
+    outputDefinitions:
+      parameters:
+        test_path:
+          parameterType: STRING
+        train_path:
+          parameterType: STRING
+  comp-data-validation:
+    executorLabel: exec-data-validation
+    inputDefinitions:
+      parameters:
+        dataset_path:
+          parameterType: STRING
+    outputDefinitions:
+      parameters:
+        is_valid:
+          parameterType: BOOLEAN
+        report:
+          parameterType: STRING
+  comp-deploy-model:
+    executorLabel: exec-deploy-model
+    inputDefinitions:
+      parameters:
+        auc_roc:
+          parameterType: NUMBER_DOUBLE
+        deploy_dir:
+          parameterType: STRING
+        model_path:
+          parameterType: STRING
+        recall:
+          parameterType: NUMBER_DOUBLE
+    outputDefinitions:
+      parameters:
+        Output:
+          parameterType: STRING
+  comp-feature-engineering:
+    executorLabel: exec-feature-engineering
+    inputDefinitions:
+      parameters:
+        output_dir:
+          parameterType: STRING
+        test_path:
+          parameterType: STRING
+        train_path:
+          parameterType: STRING
+    outputDefinitions:
+      parameters:
+        fe_test_path:
+          parameterType: STRING
+        fe_train_path:
+          parameterType: STRING
+  comp-model-evaluation:
+    executorLabel: exec-model-evaluation
+    inputDefinitions:
+      parameters:
+        auc_threshold:
+          defaultValue: 0.85
+          isOptional: true
+          parameterType: NUMBER_DOUBLE
+        model_path:
+          parameterType: STRING
+        test_path:
+          parameterType: STRING
+    outputDefinitions:
+      parameters:
+        auc_roc:
+          parameterType: NUMBER_DOUBLE
+        deploy:
+          parameterType: BOOLEAN
+        f1:
+          parameterType: NUMBER_DOUBLE
+        precision:
+          parameterType: NUMBER_DOUBLE
+        recall:
+          parameterType: NUMBER_DOUBLE
+  comp-model-training:
+    executorLabel: exec-model-training
+    inputDefinitions:
+      parameters:
+        n_estimators:
+          defaultValue: 300.0
+          isOptional: true
+          parameterType: NUMBER_INTEGER
+        output_dir:
+          parameterType: STRING
+        scale_pos_weight:
+          defaultValue: 27.0
+          isOptional: true
+          parameterType: NUMBER_DOUBLE
+        train_path:
+          parameterType: STRING
+    outputDefinitions:
+      parameters:
+        model_path:
+          parameterType: STRING
+  comp-skip-deployment:
+    executorLabel: exec-skip-deployment
+    inputDefinitions:
+      parameters:
+        auc_roc:
+          parameterType: NUMBER_DOUBLE
+        threshold:
+          parameterType: NUMBER_DOUBLE
+    outputDefinitions:
+      parameters:
+        Output:
+          parameterType: STRING
+deploymentSpec:
+  executors:
+    exec-data-ingestion:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - data_ingestion
+        command:
+        - sh
+        - -c
+        - "\nif ! [ -x \"$(command -v pip)\" ]; then\n    python3 -m ensurepip ||\
+          \ python3 -m ensurepip --user || apt-get install python3-pip\nfi\n\nPIP_DISABLE_PIP_VERSION_CHECK=1\
+          \ python3 -m pip install --quiet --no-warn-script-location 'kfp==2.7.0'\
+          \ '--no-deps' 'typing-extensions>=3.7.4,<5; python_version<\"3.9\"'  &&\
+          \  python3 -m pip install --quiet --no-warn-script-location 'pandas' 'pyarrow'\
+          \ 'google-cloud-storage' && \"$0\" \"$@\"\n"
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef data_ingestion(\n    data_path: str,\n    output_dir: str,\n\
+          ) -> NamedTuple(\"Outputs\", [(\"dataset_path\", str), (\"n_rows\", int)]):\n\
+          \n    import pandas as pd\n    import os\n\n    print(f\"[INGEST] Loading\
+          \ data from {data_path}\")\n    tr  = pd.read_csv(os.path.join(data_path,\
+          \ \"train_transaction.csv\"))\n    idf = pd.read_csv(os.path.join(data_path,\
+          \ \"train_identity.csv\"))\n    df  = tr.merge(idf, on=\"TransactionID\"\
+          , how=\"left\")\n\n    print(f\"  Merged shape : {df.shape}\")\n    print(f\"\
+          \  Fraud rate   : {df.isFraud.mean()*100:.2f}%\")\n\n    os.makedirs(output_dir,\
+          \ exist_ok=True)\n    out_path = os.path.join(output_dir, \"raw_data.parquet\"\
+          )\n    df.to_parquet(out_path, index=False)\n    print(f\"  Saved to   \
+          \  : {out_path}\")\n\n    from collections import namedtuple\n    return\
+          \ namedtuple(\"Outputs\", [\"dataset_path\", \"n_rows\"])(out_path, len(df))\n\
+          \n"
+        image: python:3.10-slim
+        resources:
+          cpuLimit: 2.0
+          memoryLimit: 8.0
+    exec-data-preprocessing:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - data_preprocessing
+        command:
+        - sh
+        - -c
+        - "\nif ! [ -x \"$(command -v pip)\" ]; then\n    python3 -m ensurepip ||\
+          \ python3 -m ensurepip --user || apt-get install python3-pip\nfi\n\nPIP_DISABLE_PIP_VERSION_CHECK=1\
+          \ python3 -m pip install --quiet --no-warn-script-location 'kfp==2.7.0'\
+          \ '--no-deps' 'typing-extensions>=3.7.4,<5; python_version<\"3.9\"'  &&\
+          \  python3 -m pip install --quiet --no-warn-script-location 'pandas' 'pyarrow'\
+          \ 'scikit-learn' 'category-encoders' 'numpy' && \"$0\" \"$@\"\n"
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef data_preprocessing(\n    dataset_path: str,\n    output_dir:\
+          \   str,\n) -> NamedTuple(\"Outputs\", [(\"train_path\", str), (\"test_path\"\
+          , str)]):\n\n    import pandas as pd\n    import numpy as np\n    import\
+          \ os\n    from sklearn.model_selection import train_test_split\n    from\
+          \ sklearn.preprocessing import StandardScaler\n\n    print(f\"[PREPROCESS]\
+          \ Loading {dataset_path}\")\n    df = pd.read_parquet(dataset_path)\n\n\
+          \    # Drop high-missing columns\n    missing_rate = df.isnull().mean()\n\
+          \    drop_cols    = missing_rate[missing_rate > 0.9].index.tolist()\n  \
+          \  df = df.drop(columns=drop_cols)\n    print(f\"  Dropped {len(drop_cols)}\
+          \ high-missing columns\")\n\n    # Fill missing\n    num_cols = df.select_dtypes(include=np.number).columns\n\
+          \    num_cols = [c for c in num_cols if c not in [\"TransactionID\",\"isFraud\"\
+          ]]\n    for col in num_cols:\n        if df[col].isnull().any():\n     \
+          \       df[col] = df[col].fillna(df[col].median())\n\n    cat_cols = df.select_dtypes(include=\"\
+          object\").columns\n    for col in cat_cols:\n        df[col] = df[col].fillna(\"\
+          MISSING\")\n\n    print(f\"  Remaining nulls: {df.isnull().sum().sum()}\"\
+          )\n\n    # Split\n    df = df.drop(columns=[\"TransactionID\"])\n    y \
+          \ = df[\"isFraud\"].astype(np.int8)\n    X  = df.drop(columns=[\"isFraud\"\
+          ])\n\n    X_train, X_test, y_train, y_test = train_test_split(\n       \
+          \ X, y, test_size=0.2, shuffle=False\n    )\n\n    os.makedirs(output_dir,\
+          \ exist_ok=True)\n    train_path = os.path.join(output_dir, \"pp_train.parquet\"\
+          )\n    test_path  = os.path.join(output_dir, \"pp_test.parquet\")\n\n  \
+          \  X_train[\"isFraud\"] = y_train.values\n    X_test[\"isFraud\"]  = y_test.values\n\
+          \    X_train.to_parquet(train_path)\n    X_test.to_parquet(test_path)\n\n\
+          \    print(f\"  Train: {X_train.shape}  Test: {X_test.shape}\")\n\n    from\
+          \ collections import namedtuple\n    return namedtuple(\"Outputs\", [\"\
+          train_path\", \"test_path\"])(train_path, test_path)\n\n"
+        image: python:3.10-slim
+        resources:
+          cpuLimit: 4.0
+          memoryLimit: 16.0
+    exec-data-validation:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - data_validation
+        command:
+        - sh
+        - -c
+        - "\nif ! [ -x \"$(command -v pip)\" ]; then\n    python3 -m ensurepip ||\
+          \ python3 -m ensurepip --user || apt-get install python3-pip\nfi\n\nPIP_DISABLE_PIP_VERSION_CHECK=1\
+          \ python3 -m pip install --quiet --no-warn-script-location 'kfp==2.7.0'\
+          \ '--no-deps' 'typing-extensions>=3.7.4,<5; python_version<\"3.9\"'  &&\
+          \  python3 -m pip install --quiet --no-warn-script-location 'pandas' 'pyarrow'\
+          \ && \"$0\" \"$@\"\n"
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef data_validation(\n    dataset_path: str,\n) -> NamedTuple(\"\
+          Outputs\", [(\"is_valid\", bool), (\"report\", str)]):\n\n    import pandas\
+          \ as pd\n\n    print(f\"[VALIDATE] Validating dataset: {dataset_path}\"\
+          )\n    df = pd.read_parquet(dataset_path)\n\n    issues = []\n\n    # Schema\
+          \ checks\n    required_cols = [\"TransactionID\", \"isFraud\", \"TransactionAmt\"\
+          ,\n                     \"ProductCD\", \"TransactionDT\"]\n    missing_cols\
+          \ = [c for c in required_cols if c not in df.columns]\n    if missing_cols:\n\
+          \        issues.append(f\"Missing required columns: {missing_cols}\")\n\n\
+          \    # Fraud column check\n    if \"isFraud\" in df.columns:\n        unique_vals\
+          \ = df[\"isFraud\"].unique().tolist()\n        if not all(v in [0, 1] for\
+          \ v in unique_vals):\n            issues.append(f\"isFraud has unexpected\
+          \ values: {unique_vals}\")\n\n    # Missing value check\n    missing_rate\
+          \ = df.isnull().mean().max()\n    if missing_rate > 0.95:\n        issues.append(f\"\
+          Column with {missing_rate*100:.1f}% missing values found\")\n\n    # Row\
+          \ count check\n    if len(df) < 1000:\n        issues.append(f\"Too few\
+          \ rows: {len(df)}\")\n\n    # Fraud rate check\n    fraud_rate = df[\"isFraud\"\
+          ].mean()\n    if fraud_rate < 0.001 or fraud_rate > 0.5:\n        issues.append(f\"\
+          Unusual fraud rate: {fraud_rate*100:.2f}%\")\n\n    is_valid = len(issues)\
+          \ == 0\n    report   = \"PASSED\" if is_valid else \" | \".join(issues)\n\
+          \n    print(f\"  Rows         : {len(df):,}\")\n    print(f\"  Columns \
+          \     : {df.shape[1]}\")\n    print(f\"  Fraud rate   : {fraud_rate*100:.2f}%\"\
+          )\n    print(f\"  Missing max  : {missing_rate*100:.1f}%\")\n    print(f\"\
+          \  Valid        : {is_valid}\")\n    print(f\"  Report       : {report}\"\
+          )\n\n    from collections import namedtuple\n    return namedtuple(\"Outputs\"\
+          , [\"is_valid\", \"report\"])(is_valid, report)\n\n"
+        image: python:3.10-slim
+        resources:
+          cpuLimit: 1.0
+          memoryLimit: 4.0
+    exec-deploy-model:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - deploy_model
+        command:
+        - sh
+        - -c
+        - "\nif ! [ -x \"$(command -v pip)\" ]; then\n    python3 -m ensurepip ||\
+          \ python3 -m ensurepip --user || apt-get install python3-pip\nfi\n\nPIP_DISABLE_PIP_VERSION_CHECK=1\
+          \ python3 -m pip install --quiet --no-warn-script-location 'kfp==2.7.0'\
+          \ '--no-deps' 'typing-extensions>=3.7.4,<5; python_version<\"3.9\"'  &&\
+          \  python3 -m pip install --quiet --no-warn-script-location 'joblib' &&\
+          \ \"$0\" \"$@\"\n"
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef deploy_model(\n    model_path:  str,\n    auc_roc:     float,\n\
+          \    recall:      float,\n    deploy_dir:  str,\n) -> str:\n\n    import\
+          \ joblib\n    import os\n    import shutil\n    from datetime import datetime\n\
+          \n    print(\"[DEPLOY] Deploying model to production...\")\n    print(f\"\
+          \  AUC-ROC : {auc_roc}\")\n    print(f\"  Recall  : {recall}\")\n\n    os.makedirs(deploy_dir,\
+          \ exist_ok=True)\n    timestamp  = datetime.now().strftime(\"%Y%m%d_%H%M%S\"\
+          )\n    deploy_path = os.path.join(deploy_dir, f\"model_{timestamp}.pkl\"\
+          )\n    shutil.copy(model_path, deploy_path)\n\n    # Also copy as latest\n\
+          \    latest_path = os.path.join(deploy_dir, \"latest_model.pkl\")\n    shutil.copy(model_path,\
+          \ latest_path)\n\n    # Write deployment manifest\n    manifest = os.path.join(deploy_dir,\
+          \ \"deployment_manifest.txt\")\n    with open(manifest, \"w\") as f:\n \
+          \       f.write(f\"Deployed  : {timestamp}\\n\")\n        f.write(f\"Model\
+          \     : {deploy_path}\\n\")\n        f.write(f\"AUC-ROC   : {auc_roc}\\\
+          n\")\n        f.write(f\"Recall    : {recall}\\n\")\n        f.write(f\"\
+          Status    : DEPLOYED\\n\")\n\n    print(f\"  Deployed  : {deploy_path}\"\
+          )\n    print(f\"  Manifest  : {manifest}\")\n    return deploy_path\n\n"
+        image: python:3.10-slim
+    exec-feature-engineering:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - feature_engineering
+        command:
+        - sh
+        - -c
+        - "\nif ! [ -x \"$(command -v pip)\" ]; then\n    python3 -m ensurepip ||\
+          \ python3 -m ensurepip --user || apt-get install python3-pip\nfi\n\nPIP_DISABLE_PIP_VERSION_CHECK=1\
+          \ python3 -m pip install --quiet --no-warn-script-location 'kfp==2.7.0'\
+          \ '--no-deps' 'typing-extensions>=3.7.4,<5; python_version<\"3.9\"'  &&\
+          \  python3 -m pip install --quiet --no-warn-script-location 'pandas' 'pyarrow'\
+          \ 'numpy' && \"$0\" \"$@\"\n"
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef feature_engineering(\n    train_path: str,\n    test_path:  str,\n\
+          \    output_dir: str,\n) -> NamedTuple(\"Outputs\", [(\"fe_train_path\"\
+          , str), (\"fe_test_path\", str)]):\n\n    import pandas as pd\n    import\
+          \ numpy as np\n    import os\n\n    print(\"[FEATURES] Engineering features...\"\
+          )\n\n    for split, path in [(\"train\", train_path), (\"test\", test_path)]:\n\
+          \        df = pd.read_parquet(path)\n\n        # Time features\n       \
+          \ if \"TransactionDT\" in df.columns:\n            df[\"hour_of_day\"] =\
+          \ (df[\"TransactionDT\"] // 3600) % 24\n            df[\"day_of_week\"]\
+          \ = (df[\"TransactionDT\"] // 86400) % 7\n            df[\"is_night\"] \
+          \   = ((df[\"hour_of_day\"] < 6) |\n                                 (df[\"\
+          hour_of_day\"] > 22)).astype(np.int8)\n\n        # Amount features\n   \
+          \     if \"TransactionAmt\" in df.columns:\n            df[\"amt_log\"]\
+          \     = np.log1p(df[\"TransactionAmt\"])\n            df[\"amt_decimal\"\
+          ] = df[\"TransactionAmt\"] - df[\"TransactionAmt\"].astype(int)\n\n    \
+          \    # Email features\n        if \"P_emaildomain\" in df.columns and \"\
+          R_emaildomain\" in df.columns:\n            df[\"email_match\"] = (df[\"\
+          P_emaildomain\"] == df[\"R_emaildomain\"]).astype(np.int8)\n           \
+          \ risky = {\"anonymous.com\", \"protonmail.com\", \"MISSING\"}\n       \
+          \     df[\"risky_email\"] = df[\"P_emaildomain\"].isin(risky).astype(np.int8)\n\
+          \n        # V-feature aggregates\n        v_cols = [c for c in df.columns\
+          \ if c.startswith(\"V\")]\n        if v_cols:\n            df[\"v_mean\"\
+          ] = df[v_cols].mean(axis=1)\n            df[\"v_std\"]  = df[v_cols].std(axis=1)\n\
+          \            df[\"v_sum\"]  = df[v_cols].sum(axis=1)\n\n        os.makedirs(output_dir,\
+          \ exist_ok=True)\n        out = os.path.join(output_dir, f\"fe_{split}.parquet\"\
+          )\n        df.to_parquet(out)\n        print(f\"  {split}: {df.shape} ->\
+          \ {out}\")\n\n    fe_train = os.path.join(output_dir, \"fe_train.parquet\"\
+          )\n    fe_test  = os.path.join(output_dir, \"fe_test.parquet\")\n\n    from\
+          \ collections import namedtuple\n    return namedtuple(\"Outputs\", [\"\
+          fe_train_path\", \"fe_test_path\"])(fe_train, fe_test)\n\n"
+        image: python:3.10-slim
+        resources:
+          cpuLimit: 4.0
+          memoryLimit: 16.0
+    exec-model-evaluation:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - model_evaluation
+        command:
+        - sh
+        - -c
+        - "\nif ! [ -x \"$(command -v pip)\" ]; then\n    python3 -m ensurepip ||\
+          \ python3 -m ensurepip --user || apt-get install python3-pip\nfi\n\nPIP_DISABLE_PIP_VERSION_CHECK=1\
+          \ python3 -m pip install --quiet --no-warn-script-location 'kfp==2.7.0'\
+          \ '--no-deps' 'typing-extensions>=3.7.4,<5; python_version<\"3.9\"'  &&\
+          \  python3 -m pip install --quiet --no-warn-script-location 'pandas' 'pyarrow'\
+          \ 'numpy' 'scikit-learn' 'xgboost' 'joblib' && \"$0\" \"$@\"\n"
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef model_evaluation(\n    model_path: str,\n    test_path:  str,\n\
+          \    auc_threshold: float = 0.85,\n) -> NamedTuple(\"Outputs\", [\n    (\"\
+          auc_roc\",    float),\n    (\"recall\",     float),\n    (\"precision\"\
+          ,  float),\n    (\"f1\",         float),\n    (\"deploy\",     bool),\n\
+          ]):\n\n    import pandas as pd\n    import numpy as np\n    import joblib\n\
+          \    import re\n    from sklearn.metrics import (\n        roc_auc_score,\
+          \ recall_score,\n        precision_score, f1_score\n    )\n\n    print(\"\
+          [EVAL] Loading model and test data...\")\n    model = joblib.load(model_path)\n\
+          \    df    = pd.read_parquet(test_path)\n\n    y_test = df[\"isFraud\"].astype(np.int8)\n\
+          \    X_test = df.drop(columns=[\"isFraud\"])\n\n    clean = lambda c: re.sub(r'[^A-Za-z0-9_]',\
+          \ '_', str(c))\n    X_test.columns = [clean(c) for c in X_test.columns]\n\
+          \n    obj_cols = X_test.select_dtypes(include=\"object\").columns.tolist()\n\
+          \    if obj_cols:\n        X_test = X_test.drop(columns=obj_cols)\n\n  \
+          \  X_test = X_test.astype(np.float32)\n\n    y_proba = model.predict_proba(X_test)[:,\
+          \ 1]\n    y_pred  = (y_proba >= 0.5).astype(int)\n\n    auc  = round(float(roc_auc_score(y_test,\
+          \ y_proba)), 4)\n    rec  = round(float(recall_score(y_test, y_pred, zero_division=0)),\
+          \ 4)\n    prec = round(float(precision_score(y_test, y_pred, zero_division=0)),\
+          \ 4)\n    f1   = round(float(f1_score(y_test, y_pred, zero_division=0)),\
+          \ 4)\n\n    deploy = bool(auc >= auc_threshold)\n\n    print(f\"  AUC-ROC\
+          \   : {auc}\")\n    print(f\"  Recall    : {rec}\")\n    print(f\"  Precision\
+          \ : {prec}\")\n    print(f\"  F1-Score  : {f1}\")\n    print(f\"  Threshold\
+          \ : {auc_threshold}\")\n    print(f\"  Deploy    : {deploy} ({'PASS' if\
+          \ deploy else 'FAIL'})\")\n\n    from collections import namedtuple\n  \
+          \  return namedtuple(\"Outputs\", [\"auc_roc\",\"recall\",\"precision\"\
+          ,\"f1\",\"deploy\"])(\n        auc, rec, prec, f1, deploy\n    )\n\n"
+        image: python:3.10-slim
+        resources:
+          cpuLimit: 2.0
+          memoryLimit: 8.0
+    exec-model-training:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - model_training
+        command:
+        - sh
+        - -c
+        - "\nif ! [ -x \"$(command -v pip)\" ]; then\n    python3 -m ensurepip ||\
+          \ python3 -m ensurepip --user || apt-get install python3-pip\nfi\n\nPIP_DISABLE_PIP_VERSION_CHECK=1\
+          \ python3 -m pip install --quiet --no-warn-script-location 'kfp==2.7.0'\
+          \ '--no-deps' 'typing-extensions>=3.7.4,<5; python_version<\"3.9\"'  &&\
+          \  python3 -m pip install --quiet --no-warn-script-location 'pandas' 'pyarrow'\
+          \ 'numpy' 'scikit-learn' 'xgboost' 'joblib' && \"$0\" \"$@\"\n"
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef model_training(\n    train_path:  str,\n    output_dir:  str,\n\
+          \    n_estimators: int = 300,\n    scale_pos_weight: float = 27.0,\n) ->\
+          \ NamedTuple(\"Outputs\", [(\"model_path\", str)]):\n\n    import pandas\
+          \ as pd\n    import numpy as np\n    import joblib\n    import os\n    import\
+          \ re\n    from xgboost import XGBClassifier\n\n    print(\"[TRAIN] Loading\
+          \ training data...\")\n    df      = pd.read_parquet(train_path)\n    y_train\
+          \ = df[\"isFraud\"].astype(np.int8)\n    X_train = df.drop(columns=[\"isFraud\"\
+          ])\n\n    # Clean column names\n    clean = lambda c: re.sub(r'[^A-Za-z0-9_]',\
+          \ '_', str(c))\n    X_train.columns = [clean(c) for c in X_train.columns]\n\
+          \n    # Drop remaining object columns\n    obj_cols = X_train.select_dtypes(include=\"\
+          object\").columns.tolist()\n    if obj_cols:\n        X_train = X_train.drop(columns=obj_cols)\n\
+          \n    X_train = X_train.astype(np.float32)\n\n    print(f\"  Train shape\
+          \  : {X_train.shape}\")\n    print(f\"  Fraud rate   : {y_train.mean()*100:.2f}%\"\
+          )\n    print(f\"  scale_pos_weight: {scale_pos_weight}\")\n\n    model =\
+          \ XGBClassifier(\n        n_estimators=n_estimators,\n        max_depth=6,\n\
+          \        learning_rate=0.05,\n        subsample=0.8,\n        colsample_bytree=0.8,\n\
+          \        scale_pos_weight=scale_pos_weight,\n        eval_metric=\"logloss\"\
+          ,\n        random_state=42,\n        verbosity=0,\n        n_jobs=-1,\n\
+          \    )\n    model.fit(X_train, y_train, verbose=False)\n    print(\"  Training\
+          \ complete.\")\n\n    os.makedirs(output_dir, exist_ok=True)\n    model_path\
+          \ = os.path.join(output_dir, \"kfp_model.pkl\")\n    joblib.dump(model,\
+          \ model_path)\n    print(f\"  Model saved  : {model_path}\")\n\n    from\
+          \ collections import namedtuple\n    return namedtuple(\"Outputs\", [\"\
+          model_path\"])(model_path)\n\n"
+        image: python:3.10-slim
+        resources:
+          cpuLimit: 8.0
+          memoryLimit: 32.0
+    exec-skip-deployment:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - skip_deployment
+        command:
+        - sh
+        - -c
+        - "\nif ! [ -x \"$(command -v pip)\" ]; then\n    python3 -m ensurepip ||\
+          \ python3 -m ensurepip --user || apt-get install python3-pip\nfi\n\nPIP_DISABLE_PIP_VERSION_CHECK=1\
+          \ python3 -m pip install --quiet --no-warn-script-location 'kfp==2.7.0'\
+          \ '--no-deps' 'typing-extensions>=3.7.4,<5; python_version<\"3.9\"' && \"\
+          $0\" \"$@\"\n"
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef skip_deployment(auc_roc: float, threshold: float) -> str:\n \
+          \   msg = (f\"[SKIP] Deployment skipped. \"\n           f\"AUC-ROC={auc_roc}\
+          \ < threshold={threshold}\")\n    print(msg)\n    return msg\n\n"
+        image: python:3.10-slim
+pipelineInfo:
+  description: "IEEE CIS Fraud Detection \u2014 MLOps Assignment Task 1"
+  name: fraud-detection-pipeline
+root:
+  dag:
+    tasks:
+      condition-1:
+        componentRef:
+          name: comp-condition-1
+        dependentTasks:
+        - model-evaluation
+        - model-training
+        inputs:
+          parameters:
+            pipelinechannel--model-evaluation-auc_roc:
+              taskOutputParameter:
+                outputParameterKey: auc_roc
+                producerTask: model-evaluation
+            pipelinechannel--model-evaluation-deploy:
+              taskOutputParameter:
+                outputParameterKey: deploy
+                producerTask: model-evaluation
+            pipelinechannel--model-evaluation-recall:
+              taskOutputParameter:
+                outputParameterKey: recall
+                producerTask: model-evaluation
+            pipelinechannel--model-training-model_path:
+              taskOutputParameter:
+                outputParameterKey: model_path
+                producerTask: model-training
+            pipelinechannel--output_dir:
+              componentInputParameter: output_dir
+        taskInfo:
+          name: condition-1
+        triggerPolicy:
+          condition: inputs.parameter_values['pipelinechannel--model-evaluation-deploy']
+            == true
+      condition-2:
+        componentRef:
+          name: comp-condition-2
+        dependentTasks:
+        - model-evaluation
+        inputs:
+          parameters:
+            pipelinechannel--auc_threshold:
+              componentInputParameter: auc_threshold
+            pipelinechannel--model-evaluation-auc_roc:
+              taskOutputParameter:
+                outputParameterKey: auc_roc
+                producerTask: model-evaluation
+            pipelinechannel--model-evaluation-deploy:
+              taskOutputParameter:
+                outputParameterKey: deploy
+                producerTask: model-evaluation
+        taskInfo:
+          name: condition-2
+        triggerPolicy:
+          condition: inputs.parameter_values['pipelinechannel--model-evaluation-deploy']
+            == false
+      data-ingestion:
+        cachingOptions:
+          enableCache: true
+        componentRef:
+          name: comp-data-ingestion
+        inputs:
+          parameters:
+            data_path:
+              componentInputParameter: data_path
+            output_dir:
+              componentInputParameter: output_dir
+        retryPolicy:
+          backoffDuration: 30s
+          backoffFactor: 2.0
+          backoffMaxDuration: 3600s
+          maxRetryCount: 3
+        taskInfo:
+          name: 1. Data Ingestion
+      data-preprocessing:
+        cachingOptions:
+          enableCache: true
+        componentRef:
+          name: comp-data-preprocessing
+        dependentTasks:
+        - data-ingestion
+        - data-validation
+        inputs:
+          parameters:
+            dataset_path:
+              taskOutputParameter:
+                outputParameterKey: dataset_path
+                producerTask: data-ingestion
+            output_dir:
+              componentInputParameter: output_dir
+        retryPolicy:
+          backoffDuration: 20s
+          backoffFactor: 2.0
+          backoffMaxDuration: 3600s
+          maxRetryCount: 2
+        taskInfo:
+          name: 3. Data Preprocessing
+      data-validation:
+        cachingOptions:
+          enableCache: true
+        componentRef:
+          name: comp-data-validation
+        dependentTasks:
+        - data-ingestion
+        inputs:
+          parameters:
+            dataset_path:
+              taskOutputParameter:
+                outputParameterKey: dataset_path
+                producerTask: data-ingestion
+        retryPolicy:
+          backoffDuration: 10s
+          backoffFactor: 2.0
+          backoffMaxDuration: 3600s
+          maxRetryCount: 2
+        taskInfo:
+          name: 2. Data Validation
+      feature-engineering:
+        cachingOptions:
+          enableCache: true
+        componentRef:
+          name: comp-feature-engineering
+        dependentTasks:
+        - data-preprocessing
+        inputs:
+          parameters:
+            output_dir:
+              componentInputParameter: output_dir
+            test_path:
+              taskOutputParameter:
+                outputParameterKey: test_path
+                producerTask: data-preprocessing
+            train_path:
+              taskOutputParameter:
+                outputParameterKey: train_path
+                producerTask: data-preprocessing
+        retryPolicy:
+          backoffDuration: 10s
+          backoffFactor: 2.0
+          backoffMaxDuration: 3600s
+          maxRetryCount: 2
+        taskInfo:
+          name: 4. Feature Engineering
+      model-evaluation:
+        cachingOptions:
+          enableCache: true
+        componentRef:
+          name: comp-model-evaluation
+        dependentTasks:
+        - feature-engineering
+        - model-training
+        inputs:
+          parameters:
+            auc_threshold:
+              componentInputParameter: auc_threshold
+            model_path:
+              taskOutputParameter:
+                outputParameterKey: model_path
+                producerTask: model-training
+            test_path:
+              taskOutputParameter:
+                outputParameterKey: fe_test_path
+                producerTask: feature-engineering
+        retryPolicy:
+          backoffDuration: 10s
+          backoffFactor: 2.0
+          backoffMaxDuration: 3600s
+          maxRetryCount: 2
+        taskInfo:
+          name: 6. Model Evaluation
+      model-training:
+        cachingOptions:
+          enableCache: true
+        componentRef:
+          name: comp-model-training
+        dependentTasks:
+        - feature-engineering
+        inputs:
+          parameters:
+            n_estimators:
+              componentInputParameter: n_estimators
+            output_dir:
+              componentInputParameter: output_dir
+            scale_pos_weight:
+              componentInputParameter: scale_pos_weight
+            train_path:
+              taskOutputParameter:
+                outputParameterKey: fe_train_path
+                producerTask: feature-engineering
+        retryPolicy:
+          backoffDuration: 60s
+          backoffFactor: 2.0
+          backoffMaxDuration: 3600s
+          maxRetryCount: 1
+        taskInfo:
+          name: 5. Model Training
+  inputDefinitions:
+    parameters:
+      auc_threshold:
+        defaultValue: 0.85
+        isOptional: true
+        parameterType: NUMBER_DOUBLE
+      data_path:
+        defaultValue: /data/ieee_cis
+        isOptional: true
+        parameterType: STRING
+      n_estimators:
+        defaultValue: 300.0
+        isOptional: true
+        parameterType: NUMBER_INTEGER
+      output_dir:
+        defaultValue: /pipeline/outputs
+        isOptional: true
+        parameterType: STRING
+      scale_pos_weight:
+        defaultValue: 27.0
+        isOptional: true
+        parameterType: NUMBER_DOUBLE
+schemaVersion: 2.1.0
+sdkVersion: kfp-2.7.0

@@ -1,0 +1,161 @@
+# Task 1: Kubernetes Setup for Kubeflow
+# Namespace, Persistent Volumes, Resource Quotas
+
+# ─────────────────────────────────────────────
+# 1. Isolated Namespace for Experiments
+# ─────────────────────────────────────────────
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: fraud-detection
+  labels:
+    app: fraud-detection
+    environment: mlops-assignment
+
+---
+# ─────────────────────────────────────────────
+# 2. Resource Quota (CPU/Memory limits)
+# ─────────────────────────────────────────────
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: fraud-detection-quota
+  namespace: fraud-detection
+spec:
+  hard:
+    requests.cpu: "8"
+    requests.memory: 16Gi
+    limits.cpu: "16"
+    limits.memory: 32Gi
+    persistentvolumeclaims: "5"
+    pods: "20"
+
+---
+# ─────────────────────────────────────────────
+# 3. Persistent Volume — Data Storage
+# ─────────────────────────────────────────────
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: fraud-data-pv
+  namespace: fraud-detection
+spec:
+  capacity:
+    storage: 10Gi
+  accessModes:
+    - ReadWriteOnce
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: standard
+  hostPath:
+    path: /data/fraud-detection/data
+
+---
+# ─────────────────────────────────────────────
+# 4. Persistent Volume Claim — Data
+# ─────────────────────────────────────────────
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: fraud-data-pvc
+  namespace: fraud-detection
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 10Gi
+  storageClassName: standard
+
+---
+# ─────────────────────────────────────────────
+# 5. Persistent Volume — Model Artifacts
+# ─────────────────────────────────────────────
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: fraud-models-pv
+  namespace: fraud-detection
+spec:
+  capacity:
+    storage: 5Gi
+  accessModes:
+    - ReadWriteOnce
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: standard
+  hostPath:
+    path: /data/fraud-detection/models
+
+---
+# ─────────────────────────────────────────────
+# 6. Persistent Volume Claim — Models
+# ─────────────────────────────────────────────
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: fraud-models-pvc
+  namespace: fraud-detection
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 5Gi
+  storageClassName: standard
+
+---
+# ─────────────────────────────────────────────
+# 7. Persistent Volume — Pipeline Outputs
+# ─────────────────────────────────────────────
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: fraud-outputs-pv
+  namespace: fraud-detection
+spec:
+  capacity:
+    storage: 5Gi
+  accessModes:
+    - ReadWriteOnce
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: standard
+  hostPath:
+    path: /data/fraud-detection/outputs
+
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: fraud-outputs-pvc
+  namespace: fraud-detection
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 5Gi
+  storageClassName: standard
+
+---
+# ─────────────────────────────────────────────
+# 8. LimitRange — Per-pod resource limits
+# ─────────────────────────────────────────────
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: fraud-limit-range
+  namespace: fraud-detection
+spec:
+  limits:
+    - type: Container
+      default:
+        cpu: "2"
+        memory: 4Gi
+      defaultRequest:
+        cpu: "500m"
+        memory: 1Gi
+      max:
+        cpu: "8"
+        memory: 32Gi
+      min:
+        cpu: "100m"
+        memory: 128Mi

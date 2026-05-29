@@ -1,0 +1,80 @@
+groups:
+  - name: fraud_detection_alerts
+    interval: 30s
+    rules:
+
+      - alert: FraudRecallDropped
+        expr: fraud_model_recall < 0.60
+        for: 2m
+        labels:
+          severity: critical
+          team: mlops
+        annotations:
+          summary: "Fraud recall dropped below threshold"
+          description: >
+            Recall is {{ $value | humanizePercentage }},
+            below 60% threshold. Triggering retraining.
+
+      - alert: HighFalsePositiveRate
+        expr: fraud_false_positive_rate > 0.20
+        for: 5m
+        labels:
+          severity: warning
+          team: mlops
+        annotations:
+          summary: "False positive rate too high"
+          description: >
+            FPR is {{ $value | humanizePercentage }}.
+            Too many legitimate transactions flagged.
+
+      - alert: DataDriftDetected
+        expr: fraud_data_drift_score > 0.30
+        for: 2m
+        labels:
+          severity: warning
+          team: mlops
+        annotations:
+          summary: "Data drift exceeds threshold"
+          description: >
+            Drift score {{ $value | humanizePercentage }}
+            exceeds 30% threshold.
+
+      - alert: HighMissingValueRate
+        expr: fraud_input_missing_rate > 0.20
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High missing value rate in inputs"
+          description: >
+            {{ $value | humanizePercentage }} of inputs are missing.
+
+      - alert: HighAPILatency
+        expr: histogram_quantile(0.95, rate(fraud_api_latency_seconds_bucket[5m])) > 0.5
+        for: 3m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "API p95 latency above 500ms"
+          description: >
+            95th percentile latency is {{ $value }}s.
+
+      - alert: HighErrorRate
+        expr: rate(fraud_api_errors_total[5m]) > 1
+        for: 2m
+        labels:
+          severity: critical
+          team: platform
+        annotations:
+          summary: "High API error rate"
+          description: "{{ $value }} errors/sec detected."
+
+      - alert: APIDown
+        expr: up{job="fraud_detection_api"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Fraud Detection API is down"
+          description: "API unreachable for more than 1 minute."

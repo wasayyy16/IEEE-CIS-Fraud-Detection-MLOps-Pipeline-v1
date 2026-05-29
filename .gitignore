@@ -1,0 +1,50 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.python-version
+env/
+venv/
+ENV/
+.venv/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Logs
+*.log
+logs/
+
+# Data and model artifacts
+outputs/
+mlruns/
+*.db
+*.sqlite
+*.parquet
+*.pkl
+data/*.csv
+
+# Docker
+*.log
+docker-compose.override.yml
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/
+
+# Environment variables
+.env
+
+# Coverage
+htmlcov/
+.coverage
+coverage.xml
+
+# System files
+*.swp
+*~
